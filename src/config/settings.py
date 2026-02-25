@@ -74,7 +74,7 @@ class Settings(BaseSettings):
         description="Anthropic API key for SDK (optional if CLI logged in)",
     )
     claude_model: str = Field(
-        "claude-3-5-sonnet-20241022", description="Claude model to use"
+        "", description="Claude model to use (e.g. claude-sonnet-4-6). Empty = CLI default"
     )
     claude_max_turns: int = Field(
         DEFAULT_CLAUDE_MAX_TURNS, description="Max conversation turns"

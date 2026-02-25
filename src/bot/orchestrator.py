@@ -501,8 +501,11 @@ class MessageOrchestrator:
             except Exception:
                 pass
 
+        model_display = self.settings.claude_model or "(CLI default)"
+
         await update.message.reply_text(
-            f"📂 {dir_display} · Session: {session_status}{cost_str}"
+            f"📂 {dir_display} · Session: {session_status}{cost_str}\n"
+            f"🤖 Model: {model_display}"
         )
 
     def _get_verbose_level(self, context: ContextTypes.DEFAULT_TYPE) -> int:

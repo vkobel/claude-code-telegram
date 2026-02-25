@@ -384,6 +384,7 @@ async def main() -> None:
         logger.info(
             "Configuration loaded",
             environment="production" if config.is_production else "development",
+            claude_model=config.claude_model or "(CLI default)",
             enabled_features=features.get_enabled_features(),
             debug=config.debug,
         )
