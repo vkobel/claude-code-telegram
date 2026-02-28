@@ -751,6 +751,7 @@ class MessageOrchestrator:
                 session_id=session_id,
                 on_stream=on_stream,
                 force_new=force_new,
+                chat_id=chat.id,
             )
 
             # New session created successfully — clear the one-shot flag
@@ -947,6 +948,7 @@ class MessageOrchestrator:
                 session_id=session_id,
                 on_stream=on_stream,
                 force_new=force_new,
+                chat_id=chat.id,
             )
 
             if force_new:
@@ -1041,6 +1043,7 @@ class MessageOrchestrator:
                     session_id=session_id,
                     on_stream=on_stream,
                     force_new=force_new,
+                    chat_id=chat.id,
                 )
             finally:
                 heartbeat.cancel()

@@ -9,6 +9,7 @@ Features:
 
 import asyncio
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -227,6 +228,7 @@ class ClaudeSDKManager:
         session_id: Optional[str] = None,
         continue_session: bool = False,
         stream_callback: Optional[Callable[[StreamUpdate], None]] = None,
+        chat_id: Optional[int] = None,
     ) -> ClaudeResponse:
         """Execute Claude Code command via SDK."""
         start_time = asyncio.get_event_loop().time()
@@ -274,6 +276,25 @@ class ClaudeSDKManager:
                     "MCP servers configured",
                     mcp_config_path=str(self.config.mcp_config_path),
                 )
+
+            # Auto-register scheduler MCP server when scheduler is enabled
+            if self.config.enable_scheduler and self.config.database_path:
+                mcp_servers: Dict[str, Any] = dict(options.mcp_servers or {})  # type: ignore[arg-type]
+                env: Dict[str, str] = {}
+                if chat_id is not None:
+                    env["SCHEDULER_CHAT_ID"] = str(chat_id)
+                mcp_servers["scheduler"] = {
+                    "command": sys.executable,
+                    "args": [
+                        "-m",
+                        "src.scheduler.mcp_server",
+                        "--db-path",
+                        str(self.config.database_path),
+                    ],
+                    "env": env,
+                }
+                options.mcp_servers = mcp_servers
+                logger.debug("Scheduler MCP server registered")
 
             # Wire can_use_tool callback for preventive tool validation
             if self.security_validator:

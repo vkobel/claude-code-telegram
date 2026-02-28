@@ -5,19 +5,24 @@ to the event bus when jobs fire.
 """
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 import structlog
 from apscheduler.schedulers.asyncio import (
     AsyncIOScheduler,  # type: ignore[import-untyped]
 )
 from apscheduler.triggers.cron import CronTrigger  # type: ignore[import-untyped]
+from apscheduler.triggers.interval import (
+    IntervalTrigger,  # type: ignore[import-untyped]
+)
 
 from ..events.bus import EventBus
 from ..events.types import ScheduledEvent
 from ..storage.database import DatabaseManager
 
 logger = structlog.get_logger()
+
+_SYNC_JOB_ID = "__scheduler_db_sync__"
 
 
 class JobScheduler:
@@ -38,6 +43,17 @@ class JobScheduler:
         """Load persisted jobs and start the scheduler."""
         await self._load_jobs_from_db()
         self._scheduler.start()
+
+        # Schedule periodic DB sync to pick up jobs added/removed by the
+        # MCP server (or any other external process writing to the DB).
+        self._scheduler.add_job(
+            self._sync_from_db,
+            trigger=IntervalTrigger(seconds=30),
+            id=_SYNC_JOB_ID,
+            name="DB sync",
+            replace_existing=True,
+        )
+
         logger.info("Job scheduler started")
 
     async def stop(self) -> None:
@@ -149,6 +165,74 @@ class JobScheduler:
         )
 
         await self.event_bus.publish(event)
+
+    async def _sync_from_db(self) -> None:
+        """Pick up jobs added/removed by external processes (e.g. MCP server).
+
+        Compares the set of active jobs in the database with the set
+        currently registered in APScheduler and reconciles the difference.
+        """
+        try:
+            async with self.db_manager.get_connection() as conn:
+                cursor = await conn.execute(
+                    "SELECT * FROM scheduled_jobs WHERE is_active = 1"
+                )
+                rows = list(await cursor.fetchall())
+
+            db_jobs: Dict[str, Dict[str, Any]] = {
+                dict(r)["job_id"]: dict(r) for r in rows
+            }
+
+            # IDs of user-created jobs currently in the scheduler
+            # (exclude the internal sync job itself)
+            scheduler_job_ids: Set[str] = {
+                j.id for j in self._scheduler.get_jobs() if j.id != _SYNC_JOB_ID
+            }
+
+            # Add new jobs from DB that aren't yet in the scheduler
+            for job_id, row in db_jobs.items():
+                if job_id not in scheduler_job_ids:
+                    try:
+                        trigger = CronTrigger.from_crontab(row["cron_expression"])
+                        chat_ids_str = row.get("target_chat_ids", "")
+                        chat_ids = (
+                            [int(x) for x in chat_ids_str.split(",") if x.strip()]
+                            if chat_ids_str
+                            else []
+                        )
+                        self._scheduler.add_job(
+                            self._fire_event,
+                            trigger=trigger,
+                            kwargs={
+                                "job_name": row["job_name"],
+                                "prompt": row["prompt"],
+                                "working_directory": row["working_directory"],
+                                "target_chat_ids": chat_ids,
+                                "skill_name": row.get("skill_name"),
+                            },
+                            id=job_id,
+                            name=row["job_name"],
+                            replace_existing=True,
+                        )
+                        logger.info(
+                            "Synced new job from DB",
+                            job_id=job_id,
+                            job_name=row["job_name"],
+                        )
+                    except Exception:
+                        logger.exception("Failed to sync job from DB", job_id=job_id)
+
+            # Remove scheduler jobs that are no longer active in DB
+            for job_id in scheduler_job_ids:
+                if job_id not in db_jobs:
+                    try:
+                        self._scheduler.remove_job(job_id)
+                        logger.info("Removed stale job from scheduler", job_id=job_id)
+                    except Exception:
+                        logger.debug("Job already removed", job_id=job_id)
+
+        except Exception:
+            logger.debug("DB sync failed (table may not exist yet)")
 
     async def _load_jobs_from_db(self) -> None:
         """Load persisted jobs and re-register them with APScheduler."""

@@ -281,6 +281,7 @@ class TestClaudeSDKManager:
             claude_timeout_seconds=2,
             enable_mcp=True,
             mcp_config_path=str(mcp_config_file),
+            enable_scheduler=False,
         )
 
         manager = ClaudeSDKManager(config)
@@ -306,8 +307,17 @@ class TestClaudeSDKManager:
             "test-server": {"command": "echo", "args": ["hello"]}
         }
 
-    async def test_execute_command_no_mcp_when_disabled(self, sdk_manager):
+    async def test_execute_command_no_mcp_when_disabled(self, tmp_path):
         """Test that MCP config is NOT passed when MCP is disabled."""
+        config = Settings(
+            telegram_bot_token="test:token",
+            telegram_bot_username="testbot",
+            approved_directory=tmp_path,
+            claude_timeout_seconds=2,
+            enable_scheduler=False,
+        )
+        manager = ClaudeSDKManager(config)
+
         captured_options = []
         mock_factory = _mock_client_factory(
             _make_assistant_message("Test response"),
@@ -318,9 +328,9 @@ class TestClaudeSDKManager:
         with patch(
             "src.claude.sdk_integration.ClaudeSDKClient", side_effect=mock_factory
         ):
-            await sdk_manager.execute_command(
+            await manager.execute_command(
                 prompt="Test prompt",
-                working_directory=Path("/test"),
+                working_directory=tmp_path,
             )
 
         # Verify MCP config was NOT set (should be empty default)
